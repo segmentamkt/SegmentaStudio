@@ -21,9 +21,7 @@ import { analyzeClipForCutSkill, analyzeSequentialClip, applyCutSkill, renderSeq
 import { mapCaptionCues } from "../../lib/caption-cues";
 import { timedCaptionCards, type SpeechWord } from "../../lib/transcription-core";
 import { planKineticCaptions, summarizeKineticPlan } from "../../lib/skills/subtitulos-cineticos";
-
-const MODEL = "onnx-community/whisper-base_timestamped";
-const REVISION = "608c49e61301901684bc36cac8f74b95ff6b5a8e";
+import { recognizeSpeech } from "./reconocer-voz";
 
 function run(args: string[], encoding: "buffer" | "utf8" = "utf8") {
   const result = spawnSync(ffmpegPath!, args, { encoding: encoding === "utf8" ? "utf8" : undefined, maxBuffer: 512 * 1024 * 1024 });
@@ -36,19 +34,6 @@ function durationOf(video: string) {
   const match = probe.stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
   if (!match) throw new Error("No se pudo medir la duración del video.");
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
-}
-
-async function recognize(video: string): Promise<SpeechWord[]> {
-  const pcm = run(["-hide_banner", "-loglevel", "error", "-i", video, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], "buffer").stdout as unknown as Buffer;
-  const waveform = new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4));
-  const { pipeline } = await import("@huggingface/transformers");
-  const transcriber = await pipeline("automatic-speech-recognition", MODEL, { dtype: "q8", revision: REVISION });
-  const output = await transcriber(waveform, { language: "spanish", task: "transcribe", return_timestamps: "word", chunk_length_s: 30, stride_length_s: 5, do_sample: false }) as { chunks?: Array<{ text: string; timestamp: [number | null, number | null] }> };
-  return (output.chunks ?? []).flatMap((chunk) => chunk.timestamp[0] === null ? [] : [{
-    text: chunk.text.trim(),
-    startInSeconds: Number(chunk.timestamp[0]),
-    endInSeconds: Number(chunk.timestamp[1] ?? chunk.timestamp[0]),
-  }]).filter((word) => word.text);
 }
 
 async function main() {
@@ -64,7 +49,7 @@ async function main() {
   const pauseMode = rest.includes("--pausas") ? rest[rest.indexOf("--pausas") + 1] : "natural";
   const duration = durationOf(video);
   const started = Date.now();
-  const words = wordsFile ? JSON.parse(await readFile(wordsFile, "utf8")) as SpeechWord[] : await recognize(video);
+  const words = wordsFile ? JSON.parse(await readFile(wordsFile, "utf8")) as SpeechWord[] : await recognizeSpeech(video);
   if (!wordsFile) await writeFile(join(out, "palabras.json"), JSON.stringify(words, null, 2));
   console.log(`Palabras reconocidas: ${words.length} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
   const cues = timedCaptionCards(words, duration, 4);

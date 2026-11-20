@@ -16,6 +16,7 @@ Cada carpeta contiene la responsabilidad y el contrato de una especialidad. El c
 | Efectos de sonido | Parcial | Efectos procedimentales por estilo en cortes de tomas y silencios |
 | Subtítulos | Parcial | Tarjetas con tiempos de voz; en modo «palabra» delega en Subtítulos cinéticos |
 | Subtítulos cinéticos | Render | Una palabra a la vez, sincronizada, blanco/naranja Montserrat ([contrato](subtitulos-cineticos/SKILL.md)) |
+| Reacción en pantalla dividida | Prueba local | Video arriba, persona abajo, gancho de una palabra 2 s sobre la línea ([contrato](reaccion-dividida/SKILL.md)) |
 | Retoques | Parcial | Contraste |
 | Narrativa | Plan | Estructura deseada; orden aprobado |
 | Transiciones | Render | Corte, fundido y disolución |

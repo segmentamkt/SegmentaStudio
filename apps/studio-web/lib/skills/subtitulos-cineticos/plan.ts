@@ -20,6 +20,10 @@ export type KineticWord = {
   style: KineticStyle;
   /** true cuando el tiempo se repartió dentro del subtítulo porque no había tiempos por palabra. */
   estimated: boolean;
+  /** Escala propia de esta palabra sobre el tamaño del estilo (p. ej. la palabra gancho de una reacción). */
+  sizeScale?: number;
+  /** Crecimiento lento mientras se sostiene (0,06 = 6 %), solo para palabras que se quedan en pantalla. */
+  holdGrow?: number;
 };
 
 export type KineticPlanOptions = {

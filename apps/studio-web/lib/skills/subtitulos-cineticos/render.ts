@@ -117,7 +117,7 @@ export type WordFrame = { scale: number; alpha: number; dy: number; seconds: num
  * Fotogramas de una palabra para un tiempo visible dado. Entrada (≈0,15 s),
  * estable y salida (2 fotogramas). Se calcula a mitad de cada fotograma.
  */
-export function wordFrames(style: KineticStyle, visibleSeconds: number, options: { frameWidth?: number; fps?: number } = {}): WordFrame[] {
+export function wordFrames(style: KineticStyle, visibleSeconds: number, options: { frameWidth?: number; fps?: number; holdGrow?: number } = {}): WordFrame[] {
   const fps = options.fps ?? KINETIC_FPS;
   const step = 1 / fps;
   const lift = 22 * (options.frameWidth ?? 1080) / 1080;
@@ -137,11 +137,16 @@ export function wordFrames(style: KineticStyle, visibleSeconds: number, options:
       : { scale: .72 + .28 * easeOutBack(progress), alpha, dy: lift * (1 - easeOutCubic(progress)), seconds: step });
   }
   const steady = visibleSeconds - (usableEntry + usableExit) * step;
-  if (steady > 1e-4) frames.push({ scale: 1, alpha: 1, dy: 0, seconds: steady });
+  const grow = Math.max(0, options.holdGrow ?? 0);
+  if (steady > 1e-4 && grow > 0) {
+    // Palabra que se sostiene (gancho): crece muy despacio mientras está en pantalla, un fotograma por paso.
+    const count = Math.max(1, Math.round(steady / step));
+    for (let index = 0; index < count; index += 1) frames.push({ scale: 1 + grow * easeOutCubic((index + .5) / count), alpha: 1, dy: 0, seconds: steady / count });
+  } else if (steady > 1e-4) frames.push({ scale: 1, alpha: 1, dy: 0, seconds: steady });
   for (let index = usableExit - 1; index >= 0; index -= 1) {
     const remaining = (index + .5) * step;
     const fade = clamp(remaining / .06);
-    frames.push({ scale: .97 + .03 * fade, alpha: fade, dy: 0, seconds: step });
+    frames.push({ scale: (1 + grow) * (.97 + .03 * fade), alpha: fade, dy: 0, seconds: step });
   }
   // Ajuste fino para que la suma coincida exactamente con el tiempo visible.
   const sum = frames.reduce((total, frame) => total + frame.seconds, 0);
@@ -167,6 +172,8 @@ export type KineticLayerOptions = {
   frameWidth?: number;
   frameHeight?: number;
   zone?: KineticZone;
+  /** Centro vertical exacto (fracción del alto); tiene prioridad sobre `zone`. Ej.: 0,5 = línea de una pantalla dividida. */
+  centerY?: number;
   sizeScale?: number;
   fps?: number;
 };
@@ -210,20 +217,21 @@ export async function buildKineticLayer(words: KineticWord[], options: KineticLa
   const sprites = new Map<string, WordSprite>();
   const plans: Array<{ word: KineticWord; sprite: WordSprite; start: number; end: number; frames: WordFrame[] }> = [];
   for (const word of visible) {
-    const key = `${word.style}\u0000${word.text}`;
+    const sizeScale = (options.sizeScale ?? 1) * (word.sizeScale ?? 1);
+    const key = `${word.style}\u0000${word.text}\u0000${sizeScale}`;
     let sprite = sprites.get(key);
     if (!sprite) {
-      sprite = await renderWordSprite(word.text, word.style, { fontDir: options.fontDir, frameWidth, sizeScale: options.sizeScale });
+      sprite = await renderWordSprite(word.text, word.style, { fontDir: options.fontDir, frameWidth, sizeScale });
       sprites.set(key, sprite);
     }
     const start = Math.max(0, word.startSeconds);
     const end = Math.min(duration, word.endSeconds);
-    plans.push({ word, sprite, start, end, frames: wordFrames(word.style, end - start, { frameWidth, fps }) });
+    plans.push({ word, sprite, start, end, frames: wordFrames(word.style, end - start, { frameWidth, fps, holdGrow: word.holdGrow }) });
   }
   // Franja común a todas las palabras: cabe la palabra más grande en su mayor escala.
   const needed = Math.max(...plans.flatMap((plan) => plan.frames.map((frame) => plan.sprite.height * frame.scale + 2 * Math.abs(frame.dy))));
   const bandHeight = Math.min(frameHeight, Math.ceil(needed / 2) * 2 + 8);
-  const centerY = frameHeight * KINETIC_ZONES[options.zone ?? "chest"];
+  const centerY = frameHeight * (options.centerY ?? KINETIC_ZONES[options.zone ?? "chest"]);
   const bandY = Math.round(Math.max(0, Math.min(frameHeight - bandHeight, centerY - bandHeight / 2)));
   const canvas = { width: frameWidth, height: bandHeight };
   const centerX = frameWidth * CENTER_X;
@@ -233,7 +241,7 @@ export async function buildKineticLayer(words: KineticWord[], options: KineticLa
   // The same word in the same style yields identical frames: write each distinct image once.
   const files = new Map<string, Promise<string>>();
   const frameFile = (plan: (typeof plans)[number], frame: WordFrame) => {
-    const key = `${plan.word.style}\u0000${plan.word.text}\u0000${frame.scale.toFixed(4)}\u0000${frame.alpha.toFixed(4)}\u0000${frame.dy.toFixed(2)}`;
+    const key = `${plan.word.style}\u0000${plan.word.text}\u0000${plan.word.sizeScale ?? 1}\u0000${frame.scale.toFixed(4)}\u0000${frame.alpha.toFixed(4)}\u0000${frame.dy.toFixed(2)}`;
     let file = files.get(key);
     if (!file) {
       const path = join(options.directory, `f${files.size}.png`);
@@ -246,7 +254,7 @@ export async function buildKineticLayer(words: KineticWord[], options: KineticLa
   for (const plan of plans) {
     const start = Math.max(cursor, plan.start);
     if (start - cursor > 1e-4) entries.push({ path: blankPath, seconds: start - cursor });
-    const frames = start > plan.start ? wordFrames(plan.word.style, plan.end - start, { frameWidth, fps }) : plan.frames;
+    const frames = start > plan.start ? wordFrames(plan.word.style, plan.end - start, { frameWidth, fps, holdGrow: plan.word.holdGrow }) : plan.frames;
     // Frames of one word are encoded in parallel (sharp uses its own thread pool).
     const paths = await Promise.all(frames.map((frame) => frameFile(plan, frame)));
     frames.forEach((frame, index) => entries.push({ path: paths[index], seconds: frame.seconds }));
