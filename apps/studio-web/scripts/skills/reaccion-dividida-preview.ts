@@ -18,9 +18,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import ffmpegPath from "ffmpeg-static";
-import { detectHeadInRange } from "../../lib/face-detect";
-import { measureVoiceActivity } from "../../lib/skills/cortes-pausas";
-import { planHook, planPanelCrop, planReaction, probeVideo, renderReaction, REACTION_LAYOUT, seamY, type SpokenWord } from "../../lib/skills/reaccion-dividida";
+import { probeVideo, runReactionPipeline, type SpokenWord } from "../../lib/skills/reaccion-dividida";
 import { recognizeSpeech } from "./reconocer-voz";
 
 function option(args: string[], name: string) {
@@ -63,55 +61,28 @@ async function main() {
     console.log(`Voz reconocida: ${spoken.length} palabras (${((Date.now() - started) / 1000).toFixed(1)} s)`);
   }
 
-  // Voz real medida en el audio: el gancho termina donde termina la voz, no donde el reconocedor cree.
-  const voice = reactorProbe.hasAudio
-    ? await measureVoiceActivity(ffmpegPath, resolve(reactor), { start: 0, end: reactorProbe.durationSeconds }, Date.now() + 120_000)
-    : null;
   const hookEnd = option(args, "--gancho-hasta");
-  const hook = planHook(spoken, {
-    silences: voice?.silences,
-    durationSeconds: reactorProbe.durationSeconds,
-    script: option(args, "--gancho"),
-    keyword: option(args, "--palabra-gancho"),
-    hookEndSeconds: hookEnd === undefined ? undefined : Number(hookEnd),
-  });
   const from = option(args, "--desde");
   const to = option(args, "--hasta");
-  const plan = planReaction({
-    hook, reactorDurationSeconds: reactorProbe.durationSeconds,
-    source: { durationSeconds: sourceProbe.durationSeconds, startSeconds: from === undefined ? undefined : Number(from), endSeconds: to === undefined ? undefined : Number(to) },
-    continuousBottom: args.includes("--abajo-continua"),
-  });
-  console.log(`Gancho: «${hook.words.map((word) => word.text).join(" ")}» (${plan.hookSeconds.toFixed(2)} s) · palabra gancho «${plan.keyword.text}» de ${plan.keyword.startSeconds.toFixed(2)} a ${plan.keyword.endSeconds.toFixed(2)} s`);
-  if (hook.droppedLead.length) console.log(`  Descartado antes del gancho: «${hook.droppedLead.join(" ")}»`);
-
-  // Encuadre: la cara de cada video en el tramo que realmente se usa.
-  const faceStarted = Date.now();
-  const [reactorFace, sourceFace] = await Promise.all([
-    detectHeadInRange(ffmpegPath, resolve(reactor), { start: plan.bottom[0].start, end: Math.min(reactorProbe.durationSeconds - .05, plan.bottom[plan.bottom.length - 1].end) }),
-    detectHeadInRange(ffmpegPath, resolve(source), { start: plan.source.start, end: Math.min(sourceProbe.durationSeconds - .05, plan.source.end) }),
-  ]);
-  const seam = seamY(REACTION_LAYOUT);
-  const topCrop = planPanelCrop({
-    sourceWidth: sourceProbe.width, sourceHeight: sourceProbe.height, panelWidth: REACTION_LAYOUT.width, panelHeight: seam,
-    head: sourceFace.head, target: REACTION_LAYOUT.topHeadCenter, clearTop: REACTION_LAYOUT.topUiClearancePx, clearBottom: REACTION_LAYOUT.seamClearancePx,
-  });
-  const bottomCrop = planPanelCrop({
-    sourceWidth: reactorProbe.width, sourceHeight: reactorProbe.height, panelWidth: REACTION_LAYOUT.width, panelHeight: REACTION_LAYOUT.height - seam,
-    head: reactorFace.head, target: REACTION_LAYOUT.bottomHeadCenter, clearTop: REACTION_LAYOUT.seamClearancePx,
-  });
-  console.log(`Encuadre (${((Date.now() - faceStarted) / 1000).toFixed(1)} s): arriba ${topCrop.headSource} ${sourceFace.detected}/${sourceFace.samples} · abajo ${bottomCrop.headSource} ${reactorFace.detected}/${reactorFace.samples}`);
-
-  const workDir = join(out, ".trabajo");
   const output = join(out, "reaccion.mp4");
-  const renderStarted = Date.now();
-  const rendered = await renderReaction({
-    command: ffmpegPath, reactorUrl: resolve(reactor), sourceUrl: resolve(source), reactorProbe, sourceProbe,
-    plan, topCrop, bottomCrop, output, workDir, fontDir: join(process.cwd(), "assets", "fonts"),
-    deadline: Date.now() + 900_000, preset: args.includes("--rapido") ? "veryfast" : "medium",
+  const workDir = join(out, ".trabajo");
+  const started = Date.now();
+  const result = await runReactionPipeline({
+    command: ffmpegPath, reactorUrl: resolve(reactor), sourceUrl: resolve(source), words: spoken, output, workDir,
+    fontDir: join(process.cwd(), "assets", "fonts"), deadline: Date.now() + 900_000,
+    hookText: option(args, "--gancho"), keyword: option(args, "--palabra-gancho"),
+    hookEndSeconds: hookEnd === undefined ? undefined : Number(hookEnd),
+    sourceStartSeconds: from === undefined ? undefined : Number(from), sourceEndSeconds: to === undefined ? undefined : Number(to),
+    continuousBottom: args.includes("--abajo-continua"), preset: args.includes("--rapido") ? "veryfast" : "medium",
+    onProgress: (_value, stage) => console.log(`  · ${stage}`),
   });
   await rm(workDir, { recursive: true, force: true });
-  console.log(`Render: ${rendered.durationSeconds.toFixed(2)} s en ${((Date.now() - renderStarted) / 1000).toFixed(1)} s · ${rendered.words} palabras · ${rendered.sfxCount} acento(s)`);
+  const { plan, topCrop, bottomCrop, rendered, reactorFace, sourceFace } = result;
+  const hook = plan.hook;
+  console.log(`Gancho: «${hook.words.map((word) => word.text).join(" ")}» (${plan.hookSeconds.toFixed(2)} s) · palabra gancho «${plan.keyword.text}» de ${plan.keyword.startSeconds.toFixed(2)} a ${plan.keyword.endSeconds.toFixed(2)} s`);
+  if (hook.droppedLead.length) console.log(`  Descartado antes del gancho: «${hook.droppedLead.join(" ")}»`);
+  console.log(`Encuadre: arriba ${topCrop.headSource} ${sourceFace.detected}/${sourceFace.samples} · abajo ${bottomCrop.headSource} ${reactorFace.detected}/${reactorFace.samples}`);
+  console.log(`Listo en ${((Date.now() - started) / 1000).toFixed(1)} s: ${rendered.durationSeconds.toFixed(2)} s de video · ${rendered.words} palabras · ${rendered.sfxCount} acento(s)`);
 
   // Medidas reales del archivo entregado.
   const info = ffmpeg(["-hide_banner", "-i", output, "-af", "ebur128=peak=true", "-f", "null", "-"]);
@@ -148,13 +119,10 @@ async function main() {
     volumen: rendered.loudness,
     momentos_hoja: moments.map(([time, label]) => ({ segundo: Number(time.toFixed(2)), momento: label })),
     subtitulos: plan.captions,
-    avisos: plan.warnings,
+    avisos: result.warnings,
   };
   await writeFile(join(out, "plan.json"), JSON.stringify(report, null, 2));
-  if (topCrop.upscale > 1.01 || bottomCrop.upscale > 1.01) {
-    console.log(`Aviso: la fuente se amplía (arriba ×${topCrop.upscale}, abajo ×${bottomCrop.upscale}); el MP4 es 1080×1920 reescalado, no Full HD nativo.`);
-  }
-  plan.warnings.forEach((warning) => console.log(`Aviso: ${warning}`));
+  result.warnings.forEach((warning) => console.log(`Aviso: ${warning}`));
   console.log(`Listo: ${output}`);
 }
 

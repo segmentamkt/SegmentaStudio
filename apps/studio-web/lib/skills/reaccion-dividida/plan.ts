@@ -45,6 +45,8 @@ export const REACTION_TIMING = {
   hookWordIdealStartSeconds: 2.0,
   /** Un gancho hablado más largo que esto deja de ser gancho (se avisa). */
   hookMaxSeconds: 4.0,
+  /** Tope duro: el gancho nunca se extiende más allá de esto aunque no haya pausa. */
+  hookHardMaxSeconds: 6.0,
   /** Fundido al repetir la parte en silencio de la toma de reacción. */
   loopCrossfadeSeconds: .5,
   /** Tramo en silencio mínimo para poder repetirlo sin que se note. */
@@ -144,10 +146,14 @@ export function planHook(spoken: SpokenWord[], options: HookOptions): HookPlan {
   let last = first;
   if (options.hookEndSeconds !== undefined) {
     while (last + 1 < words.length && words[last + 1].startSeconds < options.hookEndSeconds) last += 1;
-  } else if (options.script && cuts.boundary === "libreto") {
-    last = Math.max(first, words.length - 1 - cuts.droppedTail.length);
   } else {
-    while (last + 1 < words.length && words[last + 1].startSeconds - words[last].endSeconds < REACTION_TIMING.hookPauseSeconds) last += 1;
+    // Regla de pausa, con tope duro: una narración continua no se convierte en un gancho eterno.
+    const fits = (index: number) => words[index].endSeconds - words[first].startSeconds <= REACTION_TIMING.hookHardMaxSeconds;
+    while (last + 1 < words.length && words[last + 1].startSeconds - words[last].endSeconds < REACTION_TIMING.hookPauseSeconds && fits(last + 1)) last += 1;
+    // El texto del gancho manda solo si su final cae dentro del tope (el ancla busca la ÚLTIMA
+    // vez que se dijo la palabra final: si la repetiste 30 s después, no es el gancho).
+    const scripted = options.script && cuts.boundary === "libreto" ? Math.max(first, words.length - 1 - cuts.droppedTail.length) : -1;
+    if (scripted >= first && fits(scripted)) last = scripted;
   }
   const hookWords = words.slice(first, last + 1);
   const next = words[last + 1];
@@ -162,7 +168,6 @@ export function planHook(spoken: SpokenWord[], options: HookOptions): HookPlan {
   const keywordAt = hookWords[keywordIndex].startSeconds - start;
   if (keywordAt > REACTION_TIMING.hookWordIdealStartSeconds) warnings.push(`La palabra gancho llega a los ${fmt(keywordAt)} s; rinde más si se dice en los primeros 1–2 s.`);
   const wordsAfterHook = words.slice(last + 1);
-  if (wordsAfterHook.length) warnings.push(`Después del gancho se oyen ${wordsAfterHook.length} palabras más: abajo se usa la parte de la toma en silencio para que no se te vea hablando sin sonido.`);
   return { start, end, words: hookWords, keywordIndex, droppedLead: words.slice(0, first).map((word) => word.text), wordsAfterHook, warnings };
 }
 
@@ -208,43 +213,56 @@ export type ReactionPlanInput = {
 export function planReaction(input: ReactionPlanInput): ReactionPlan {
   const { hook } = input;
   const timing = REACTION_TIMING;
-  const warnings = hook.warnings.map((warning) => input.continuousBottom && warning.startsWith("Después del gancho")
-    ? `Después del gancho se oyen ${hook.wordsAfterHook.length} palabras más: abajo la toma sigue tal cual, así que se te verá hablando sin sonido.`
-    : warning);
+  const warnings = [...hook.warnings];
   const hookSeconds = hook.end - hook.start;
   const sourceStart = Math.max(0, input.source.startSeconds ?? 0);
   const sourceEnd = Math.min(input.source.durationSeconds, input.source.endSeconds ?? input.source.durationSeconds);
   if (!(sourceEnd - sourceStart >= .5)) throw new Error("El video de arriba necesita al menos medio segundo.");
   const maxOutput = Math.min(timing.maxOutputSeconds, input.maxOutputSeconds ?? timing.maxOutputSeconds);
   const playSeconds = Math.min(sourceEnd - sourceStart, maxOutput - hookSeconds);
+  if (playSeconds < .5) throw new Error(`Tu frase inicial dura ${fmt(hookSeconds)} s y no deja tiempo para el video de arriba (límite de ${maxOutput} s): di una frase corta y luego quédate en silencio.`);
   if (playSeconds < sourceEnd - sourceStart - .01) warnings.push(`El video de arriba dura ${fmt(sourceEnd - sourceStart)} s; se usan los primeros ${fmt(playSeconds)} s (límite de ${maxOutput} s por video).`);
   const totalSeconds = hookSeconds + playSeconds;
 
   // Abajo: el gancho y luego la toma sigue (la persona mirando). Si después del
   // gancho habló, se salta a la parte en silencio para no verla hablar sin sonido.
   const reactorEnd = input.reactorDurationSeconds;
-  const lastSpoken = input.continuousBottom ? undefined : hook.wordsAfterHook[hook.wordsAfterHook.length - 1];
-  const quietStart = lastSpoken ? Math.min(reactorEnd, lastSpoken.endSeconds + .3) : hook.end;
+  const spokenAfter = hook.wordsAfterHook.length;
+  // El tramo en silencio más largo después del gancho (entre palabras, o hasta el final de la toma).
+  let quiet: Range | null = null;
+  if (spokenAfter && !input.continuousBottom) {
+    let cursor = hook.end;
+    const consider = (start: number, end: number) => { if (end - start > (quiet ? quiet.end - quiet.start : 0)) quiet = { start, end }; };
+    for (const word of hook.wordsAfterHook) {
+      consider(cursor, word.startSeconds - .15);
+      cursor = Math.max(cursor, word.endSeconds + .3);
+    }
+    consider(Math.min(cursor, reactorEnd), reactorEnd);
+    if (quiet && (quiet as Range).end - (quiet as Range).start < timing.minLoopSeconds) quiet = null;
+  }
+  const quietRange = quiet as Range | null;
   const bottom: BottomSegment[] = [];
   let covered = 0;
-  if (!lastSpoken) {
+  if (!quietRange) {
+    // Sin palabras después (o sin ningún silencio útil): la toma sigue tal cual.
     const end = Math.min(reactorEnd, hook.start + totalSeconds);
     bottom.push({ start: hook.start, end, transition: "cut" });
     covered = end - hook.start;
+    if (spokenAfter) warnings.push(`Después del gancho se oyen ${spokenAfter} palabras más${input.continuousBottom ? "" : " y no hay 2 s seguidos de silencio"}: abajo la toma sigue tal cual, así que se te verá hablando sin sonido.`);
   } else {
     bottom.push({ start: hook.start, end: hook.end, transition: "cut" });
     covered = hookSeconds;
-    if (reactorEnd - quietStart > .2) {
-      const end = Math.min(reactorEnd, quietStart + totalSeconds - covered);
-      bottom.push({ start: quietStart, end, transition: "cut" });
-      covered += end - quietStart;
-    }
+    const end = Math.min(quietRange.end, quietRange.start + totalSeconds - covered);
+    bottom.push({ start: quietRange.start, end, transition: "cut" });
+    covered += end - quietRange.start;
+    warnings.push(`Después del gancho se oyen ${spokenAfter} palabras más: abajo se usa el tramo en silencio más largo de tu toma (${fmt(quietRange.end - quietRange.start)} s) para que no se te vea hablando sin sonido.`);
   }
   let bottomFreezeSeconds = 0;
   const missing = () => totalSeconds - covered;
   if (missing() > 1 / 30) {
-    const loop = { start: quietStart, end: reactorEnd };
+    const loop = quietRange ?? { start: hook.end, end: reactorEnd };
     const loopLength = loop.end - loop.start;
+    const takeIsShort = reactorEnd - hook.start < totalSeconds - 1 / 30;
     if (loopLength >= timing.minLoopSeconds) {
       let loops = 0;
       while (missing() > 1 / 30 && loops < timing.maxLoops) {
@@ -254,7 +272,7 @@ export function planReaction(input: ReactionPlanInput): ReactionPlan {
         covered += end - loop.start - timing.loopCrossfadeSeconds;
         loops += 1;
       }
-      warnings.push(`Tu toma de reacción es más corta que el video: la parte en silencio (${fmt(loopLength)} s) se repite ${loops} ${loops === 1 ? "vez" : "veces"} con un fundido. Para que se vea 100 % natural, graba mirando el video completo.`);
+      warnings.push(`${takeIsShort ? "Tu toma de reacción es más corta que el video" : "El tramo en silencio de tu toma es más corto que el video"}: esa parte (${fmt(loopLength)} s) se repite ${loops} ${loops === 1 ? "vez" : "veces"} con un fundido. Para que se vea 100 % natural, graba mirando el video completo sin hablar.`);
     }
     if (missing() > 1 / 30) {
       bottomFreezeSeconds = missing();

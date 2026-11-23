@@ -11,3 +11,5 @@ export { planHook, planReaction, planPanelCrop, bottomOutputSeconds, seamY, REAC
 export type { BottomSegment, HookOptions, HookPlan, PanelCrop, PanelCropInput, ReactionPlan, ReactionPlanInput, SpokenWord } from "./plan";
 export { panelFilter, probeVideo, renderReaction } from "./render";
 export type { ReactionRenderInput, VideoProbe } from "./render";
+export { runReactionPipeline } from "./pipeline";
+export type { ReactionPipelineInput } from "./pipeline";

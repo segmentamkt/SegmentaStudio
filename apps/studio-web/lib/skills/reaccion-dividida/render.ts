@@ -10,6 +10,7 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { capture } from "../../cloud-video-renderer";
+import { ffmpegInputArgs } from "../../ffmpeg-input";
 import { LOUDNESS_TARGET_LUFS, loudnessGainDb, parseLoudnormInput } from "../../sequential-cloud-video-renderer";
 import { buildSoundDesignGraph } from "../../sound-design";
 import { buildKineticLayer, kineticInputArgs, kineticOverlayFilter } from "../subtitulos-cineticos";
@@ -19,11 +20,11 @@ const fixed = (value: number) => Math.max(0, value).toFixed(3);
 const OUTPUT_FPS = 30;
 const PEAK_LIMIT = .891;
 
-export type VideoProbe = { width: number; height: number; durationSeconds: number; hasAudio: boolean; hdr: boolean };
+export type VideoProbe = { width: number; height: number; durationSeconds: number; hasAudio: boolean; hdr: boolean; videoCodec: string | null; audioCodec: string | null };
 
 /** Medidas reales de un video (ancho y alto ya girados como se ven en el teléfono). */
 export async function probeVideo(command: string, url: string): Promise<VideoProbe> {
-  const result = await capture(command, ["-hide_banner", "-nostdin", "-i", url], { timeoutMs: 20_000 });
+  const result = await capture(command, ["-hide_banner", "-nostdin", ...ffmpegInputArgs(url), "-i", url], { timeoutMs: 30_000 });
   const video = result.stderr.match(/Stream #[^\n]*Video:[^\n]*?\b(\d{2,5})x(\d{2,5})\b/);
   const duration = result.stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
   if (!video || !duration) throw new Error("No se pudo leer el video (formato no reconocido).");
@@ -36,6 +37,8 @@ export async function probeVideo(command: string, url: string): Promise<VideoPro
     durationSeconds: Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]),
     hasAudio: /Stream #[^\n]*Audio:/.test(result.stderr),
     hdr: /arib-std-b67|smpte2084/.test(result.stderr),
+    videoCodec: result.stderr.match(/Stream #[^\n]*Video:\s*([a-zA-Z0-9_]+)/)?.[1] ?? null,
+    audioCodec: result.stderr.match(/Stream #[^\n]*Audio:\s*([a-zA-Z0-9_]+)/)?.[1] ?? null,
   };
 }
 
@@ -87,9 +90,9 @@ export async function renderReaction(input: ReactionRenderInput) {
   const args = ["-y", "-hide_banner", "-nostdin", "-loglevel", "error"];
 
   // Entradas: un tramo de la toma de reacción por entrada, luego el video de arriba.
-  plan.bottom.forEach((segment) => args.push("-ss", fixed(segment.start), "-t", fixed(segment.end - segment.start), "-i", input.reactorUrl));
+  plan.bottom.forEach((segment) => args.push("-ss", fixed(segment.start), "-t", fixed(segment.end - segment.start), ...ffmpegInputArgs(input.reactorUrl), "-i", input.reactorUrl));
   const sourceIndex = plan.bottom.length;
-  args.push("-ss", fixed(plan.source.start), "-t", fixed(P), "-i", input.sourceUrl);
+  args.push("-ss", fixed(plan.source.start), "-t", fixed(P), ...ffmpegInputArgs(input.sourceUrl), "-i", input.sourceUrl);
   let nextInput = sourceIndex + 1;
   const silentIndex = input.sourceProbe.hasAudio ? -1 : nextInput++;
   if (silentIndex >= 0) args.push("-f", "lavfi", "-t", fixed(P), "-i", "anullsrc=r=48000:cl=stereo");
@@ -140,10 +143,10 @@ export async function renderReaction(input: ReactionRenderInput) {
   const voiceChain = `atrim=0:${fixed(H)},asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,acompressor=threshold=-18dB:ratio=2:attack=5:release=60`;
   const sourceChain = `atrim=0:${fixed(P)},asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo`;
   const voiceLufs = input.reactorProbe.hasAudio
-    ? await measureLoudness(command, ["-ss", fixed(plan.bottom[0].start), "-t", fixed(H), "-i", input.reactorUrl], voiceChain, input.deadline)
+    ? await measureLoudness(command, ["-ss", fixed(plan.bottom[0].start), "-t", fixed(H), ...ffmpegInputArgs(input.reactorUrl), "-i", input.reactorUrl], voiceChain, input.deadline)
     : null;
   const sourceLufs = input.sourceProbe.hasAudio
-    ? await measureLoudness(command, ["-ss", fixed(plan.source.start), "-t", fixed(P), "-i", input.sourceUrl], sourceChain, input.deadline)
+    ? await measureLoudness(command, ["-ss", fixed(plan.source.start), "-t", fixed(P), ...ffmpegInputArgs(input.sourceUrl), "-i", input.sourceUrl], sourceChain, input.deadline)
     : null;
   const voiceGain = loudnessGainDb(voiceLufs);
   const sourceGain = loudnessGainDb(sourceLufs);
@@ -196,13 +199,15 @@ function runFfmpeg(command: string, args: string[], deadline: number) {
     if (remaining <= 0) return reject(new Error("La reacción excedió el tiempo seguro de exportación."));
     const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
     let diagnostic = "";
-    const timer = setTimeout(() => child.kill("SIGKILL"), remaining);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, remaining);
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (part: string) => { diagnostic = (diagnostic + part).slice(-16_000); });
     child.on("error", (error) => { clearTimeout(timer); reject(error); });
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve();
+      if (timedOut) reject(new Error("La edición no alcanzó a terminar en el tiempo del servidor: usa videos en 1080p a 30 fps o un video de arriba más corto."));
+      else if (code === 0) resolve();
       else reject(new Error(`FFmpeg detuvo la reacción: ${diagnostic.slice(-1200)}`));
     });
   });

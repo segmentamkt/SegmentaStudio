@@ -3,6 +3,7 @@
  * El cálculo está en voice-core.ts para poder usarlo también en el navegador.
  */
 import { spawn } from "node:child_process";
+import { ffmpegInputArgs } from "../../ffmpeg-input";
 import type { Range } from "./plan";
 import { VOICE_RULES, voiceActivityFromSamples, type VoiceActivity } from "./voice-core";
 
@@ -19,7 +20,7 @@ export async function measureVoiceActivity(command: string, url: string, window:
   if (remaining <= 0) throw new Error("El proyecto excedió el tiempo seguro de exportación.");
   const child = spawn(command, [
     "-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-threads", "1",
-    "-ss", window.start.toFixed(3), "-t", length.toFixed(3), "-i", url,
+    "-ss", window.start.toFixed(3), "-t", length.toFixed(3), ...ffmpegInputArgs(url), "-i", url,
     "-map", "0:a:0?", "-vn", "-ac", "1", "-ar", String(VOICE_RULES.sampleRate), "-f", "f32le", "pipe:1",
   ], { stdio: ["ignore", "pipe", "pipe"] });
   let timedOut = false;

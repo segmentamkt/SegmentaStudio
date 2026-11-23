@@ -13,6 +13,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ffmpegInputArgs } from "./ffmpeg-input";
 
 type FeatureRect = { x: number; y: number; w: number; h: number; weight: number };
 type Stump = { feature: number; threshold: number; left: number; right: number };
@@ -185,10 +186,10 @@ export function headBoxFromFace(face: PixelBox, width: number, height: number): 
 }
 
 /** Un cuadro de la fuente en escala de grises (ya girado según los metadatos del teléfono). */
-export function grabGrayFrame(command: string, url: string, seconds: number, width = 360): Promise<{ data: Uint8Array; width: number; height: number } | null> {
+export function grabGrayFrame(command: string, url: string, seconds: number, width = 240): Promise<{ data: Uint8Array; width: number; height: number } | null> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, [
-      "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", Math.max(0, seconds).toFixed(3), "-i", url,
+      "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", Math.max(0, seconds).toFixed(3), ...ffmpegInputArgs(url), "-i", url,
       "-frames:v", "1", "-vf", `scale=${width}:-2,format=gray`, "-f", "rawvideo", "-",
     ], { stdio: ["ignore", "pipe", "ignore"] });
     const chunks: Buffer[] = [];

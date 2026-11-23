@@ -125,6 +125,8 @@ export async function transcribeTakeInBrowser(input: {
   maxWords: number;
   signal?: AbortSignal;
   onProgress?: (stage: string, percent?: number) => void;
+  /** Dirección del WAV de cada tramo; por defecto, la voz de una toma aprobada de Studio. */
+  audioUrl?: (window: SpeechRange) => string;
 }): Promise<SpeechTranscription> {
   if (input.signal?.aborted) throw abortError();
   if (transcriptionActive) throw new Error("Ya hay una transcripción en curso. Espera a que termine o cancélala.");
@@ -145,7 +147,8 @@ export async function transcribeTakeInBrowser(input: {
       } else {
         input.onProgress?.(`${prefix}Preparando el audio de este recorte`, Math.round(index / windows.length * 100));
         const params = new URLSearchParams({ startSeconds: String(window.startSeconds), endSeconds: String(window.endSeconds) });
-        const response = await fetch(`/api/media/${encodeURIComponent(input.takeId)}/audio?${params}`, { cache: "no-store", signal: input.signal });
+        const audioUrl = input.audioUrl ? input.audioUrl(window) : `/api/media/${encodeURIComponent(input.takeId)}/audio?${params}`;
+        const response = await fetch(audioUrl, { cache: "no-store", signal: input.signal });
         if (!response.ok) {
           const payload = await response.json().catch(() => ({})) as { error?: string };
           throw new Error(`${prefix}${payload.error || "No pudimos extraer la voz de este tramo."}`);

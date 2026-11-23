@@ -13,6 +13,19 @@ Código: [`lib/skills/reaccion-dividida/`](../../lib/skills/reaccion-dividida/) 
 npx tsx scripts/skills/reaccion-dividida-preview.ts --reaccion mi-toma.mov --video video-de-arriba.mp4 salida/ [--gancho "Este video está brutal"] [--palabra-gancho brutal]
 ```
 
+## En Studio (página `/reaccion`)
+
+Botón naranja **Reacción** en la cabecera de Studio → `studio.segmenta.online/reaccion`.
+
+1. **Video de arriba** — tres caminos:
+   - *Tendencias*: escribes tu nicho, eliges país y periodo; salen videos cortos de YouTube ordenados por velocidad (vistas por hora) con la marca «En tendencia» cuando van al doble de la mediana del nicho. Necesita `YOUTUBE_API_KEY` (gratis); sin ella usa la búsqueda pública de YouTube ordenada por vistas. Enlaces directos a la búsqueda del nicho en Instagram y TikTok (no dan tendencias a terceros).
+   - *Pegar link*: Instagram, YouTube, TikTok, Facebook o X. El servidor lo baja con yt-dlp (versión fija `2026.10.26`, SHA-256 verificado antes de ejecutarlo), lo deja en MP4 H.264 ≤ 3 min y ≤ 48 MB y guarda título y autor para dar crédito. Si la plataforma bloquea la descarga (pasa a veces desde servidores), el error lo dice y ofrece subir el archivo. Decisión del usuario (2026-11-20): descarga automática aun sabiendo que va contra los términos de las plataformas y puede traer reclamos de derechos.
+   - *Subir archivo*.
+2. **Tu reacción** — grabar con la cámara del teléfono o subir de la galería; ajustes opcionales: palabra gancho y frase exacta.
+3. **Generar** — sube tu toma, reconoce tu voz en el navegador (mismo Whisper de Studio, sin claves), edita en la nube con este estilo y entrega el MP4 (máx. 90 s, ≤ 48 MB) con avisos honestos. «Tus reacciones» guarda las últimas 12.
+
+Rutas: `/api/reaccion/tendencias`, `/api/reaccion/importar`, `/api/reaccion/audio`, `/api/reaccion/render` (NDJSON con avance), `/api/reaccion/lista`. Archivos en `kiko-videos/<usuario>/reacciones/<id>/` (`arriba.mp4`, `reaccion.<ext>`, `final.mp4`). Código: `lib/reaction-import.ts`, `lib/reaction-trends.ts`, `lib/reaction-server.ts`, `components/reaction-studio.tsx`.
+
 ## Cómo se ve
 
 | Momento | Arriba (video al que se reacciona) | Abajo (quien reacciona) | Texto |
@@ -72,4 +85,5 @@ Investigación del 2026-11-20 (fuentes en el informe de esa fecha):
 - El encuadre es fijo por toma: si la persona de arriba se acerca o se mueve mucho, puede salir del cuadro (pendiente: seguimiento por tramos).
 - El detector solo ve caras de frente; de perfil usa el respaldo.
 - Tomas HDR (HLG) del iPhone se muestran sin conversión de color (pendiente de la skill de color).
-- Aún no está en el editor de Studio: se prueba con el script. Se conecta al editor cuando el usuario apruebe el estilo.
+- Videos horizontales arriba se recortan a los lados (relleno sin barras); subtítulos quemados muy abajo en un reel vertical pueden quedar fuera de la mitad de arriba.
+- La descarga desde Instagram/TikTok no se pudo probar desde el servidor antes de publicar; YouTube se probó desde el Mac.

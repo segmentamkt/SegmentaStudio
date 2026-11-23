@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Aperture, ArrowLeft, Camera, Check, CheckCircle2, ChevronRight, Circle,
-  Cloud, Film, FlipHorizontal2, FolderOpen, Library, LoaderCircle, Mic,
+  Cloud, Film, Flame, FlipHorizontal2, FolderOpen, Library, LoaderCircle, Mic,
   Plus, RotateCcw, Sparkles, Square, Trash2, UploadCloud, UserRound, Video, X,
 } from "lucide-react";
 import { Upload } from "tus-js-client";
@@ -779,6 +780,7 @@ export default function Home() {
             <div><p className="text-sm font-semibold sm:text-base">Segmenta Studio</p><p className="text-[9px] uppercase tracking-[.22em] text-zinc-500">Editor cloud</p></div>
           </div>
           <div className="flex w-full min-w-0 items-center gap-2 sm:ml-auto sm:w-auto">
+            <Link href="/reaccion" onClick={(event) => { if (!mayNavigate()) event.preventDefault(); }} className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#FF7A00] px-3 text-xs font-semibold text-black" aria-label="Reacción en pantalla dividida"><Flame size={15} />Reacción</Link>
             <InstallAppButton />
             <div className="hidden items-center gap-2 rounded-full border border-emerald-400/15 bg-emerald-400/8 px-3 py-2 text-xs text-emerald-300 md:flex"><Cloud size={13} />Guardado en nube</div>
             <select aria-label="Portafolio" disabled={navigationLocked} value={portfolioId} onChange={(event) => { setPortfolioId(event.target.value); setSessionId(""); setSceneIndex(0); }} className="min-w-0 flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-xs outline-none disabled:opacity-50 sm:max-w-[260px] sm:flex-none sm:text-sm">

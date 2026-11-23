@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
+import { ffmpegInputArgs } from "./ffmpeg-input";
 
 export const MAX_SPEECH_WINDOW_SECONDS = 120;
 export const MAX_SPEECH_WAV_BYTES = MAX_SPEECH_WINDOW_SECONDS * 16_000 * 2 + 65_536;
@@ -71,7 +72,7 @@ export async function extractSpeechWindow(command: string, source: string, targe
   const duration = Math.min(MAX_SPEECH_WINDOW_SECONDS, window.endSeconds - window.startSeconds);
   const child = spawn(command, [
     "-y", "-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-threads", "1",
-    "-ss", String(window.startSeconds), "-i", source, "-map", "0:a:0", "-vn", "-sn", "-dn", "-t", String(duration),
+    "-ss", String(window.startSeconds), ...ffmpegInputArgs(source), "-i", source, "-map", "0:a:0", "-vn", "-sn", "-dn", "-t", String(duration),
     "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", target,
   ], { stdio: ["ignore", "ignore", "pipe"] });
   let diagnostic = "", pending = "";

@@ -117,6 +117,19 @@ test("if the person keeps talking after the hook, the bottom jumps to the silent
   const plan = planReaction({ hook, reactorDurationSeconds: 60, source: { durationSeconds: 10 } });
   assert.equal(plan.bottom.length, 2);
   assert.ok(Math.abs(plan.bottom[1].start - 5.9) < 1e-9);
+  assert.equal(plan.bottomFreezeSeconds, 0);
+  // One word right before stopping the recording must not throw away 40 s of real silent footage.
+  const late = planHook([...take, say("listo", 43, 43.5)], { durationSeconds: 45 });
+  const latePlan = planReaction({ hook: late, reactorDurationSeconds: 45, source: { durationSeconds: 38 } });
+  assert.equal(latePlan.bottomFreezeSeconds, 0);
+  assert.ok(Math.abs(latePlan.bottom[1].start - late.end) < 1e-9 && latePlan.bottom[1].end <= 43 - .15 + 1e-9);
+  assert.ok(Math.abs(bottomOutputSeconds(latePlan) - latePlan.totalSeconds) < 1e-6);
+  // Talking all the way: no silent stretch, so the take simply continues (never a frozen frame).
+  const chatter = Array.from({ length: 30 }, (_, index) => say("bla", 4.6 + index, 5.4 + index));
+  const talky = planReaction({ hook: planHook([...take, ...chatter], { durationSeconds: 36 }), reactorDurationSeconds: 36, source: { durationSeconds: 20 } });
+  assert.equal(talky.bottom.length, 1);
+  assert.equal(talky.bottomFreezeSeconds, 0);
+  assert.ok(talky.warnings.some((warning) => warning.includes("sin sonido")));
   const continuous = planReaction({ hook, reactorDurationSeconds: 60, source: { durationSeconds: 10 }, continuousBottom: true });
   assert.equal(continuous.bottom.length, 1);
   assert.ok(continuous.warnings.some((warning) => warning.includes("sin sonido")));
@@ -194,4 +207,18 @@ test("renders a 1080×1920 split reaction with the exact planned duration and au
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("the hook never swallows the take: repeated last word, misheard ending and nonstop narration stay bounded", () => {
+  const again = [...take, say("no,", 30, 30.2), say("está", 30.25, 30.5), say("brutal", 30.55, 30.9)];
+  const scripted = planHook(again, { durationSeconds: 45, script: "Este video está brutal" });
+  assert.deepEqual(scripted.words.map((word) => word.text), ["Este", "video", "está", "brutal"]);
+  assert.ok(scripted.end - scripted.start < 2);
+  const misheard = planHook([say("Este", .5, .7), say("video", .72, 1), say("está", 1.02, 1.2), say("genial", 1.22, 1.7), say("qué", 30, 30.3), say("locura", 30.35, 30.9)], { durationSeconds: 45, script: "Este video está brutal" });
+  assert.equal(misheard.words.length, 4);
+  const nonstop = Array.from({ length: 60 }, (_, index) => say(`w${index}`, .5 + index * .5, .9 + index * .5));
+  const bounded = planHook(nonstop, { durationSeconds: 40 });
+  assert.ok(bounded.end - bounded.start <= REACTION_TIMING.hookHardMaxSeconds + .5);
+  // A hook that leaves no room for the video is an error the user can act on, not a broken render.
+  assert.throws(() => planReaction({ hook: bounded, reactorDurationSeconds: 40, source: { durationSeconds: 20 }, maxOutputSeconds: 6 }), /no deja tiempo/);
 });
